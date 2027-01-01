@@ -44,7 +44,8 @@ impl Default for EventStream {
         thread::spawn(move || {
             while let Ok(task) = receiver.recv() {
                 loop {
-                    if let Ok(true) = poll_internal(None, &EventFilter) {
+                    // an error ends the wait too, and `poll_next` reports it.
+                    if let Ok(true) | Err(_) = poll_internal(None, &EventFilter) {
                         break;
                     }
 
