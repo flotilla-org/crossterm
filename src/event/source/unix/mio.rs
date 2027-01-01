@@ -93,14 +93,16 @@ impl EventSource for UnixInternalEventSource {
                 match token {
                     TTY_TOKEN => {
                         loop {
-                            match self.tty_fd.read(&mut self.tty_buffer) {
+                            let read_count = match self.tty_fd.read(&mut self.tty_buffer) {
+                                // the terminal is gone. It stays readable, and
+                                // every read after this one gives end of file too.
+                                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                                 Ok(read_count) => {
-                                    if read_count > 0 {
-                                        self.parser.advance(
-                                            &self.tty_buffer[..read_count],
-                                            read_count == TTY_BUFFER_SIZE,
-                                        );
-                                    }
+                                    self.parser.advance(
+                                        &self.tty_buffer[..read_count],
+                                        read_count == TTY_BUFFER_SIZE,
+                                    );
+                                    read_count
                                 }
                                 Err(e) => {
                                     // No more data to read at the moment. We will receive another event
@@ -111,11 +113,18 @@ impl EventSource for UnixInternalEventSource {
                                     else if e.kind() == io::ErrorKind::Interrupted {
                                         continue;
                                     }
+                                    // as end of file (EIO on a closed terminal).
+                                    return Err(e);
                                 }
                             };
 
                             if let Some(event) = self.parser.next() {
                                 return Ok(Some(event));
+                            }
+                            // part of an event, and all there was to read. The
+                            // next read would block where no timeout or signal reaches it.
+                            if read_count < TTY_BUFFER_SIZE {
+                                break;
                             }
                         }
                     }
